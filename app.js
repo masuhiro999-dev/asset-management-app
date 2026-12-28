@@ -7,12 +7,23 @@
  */
 const FIREBASE_DATABASE_URL = "https://asset-management-app-99b32-default-rtdb.firebaseio.com/"; // 例: "https://asset-app-default-rtdb.firebaseio.com"
 
-// 日本の祝日データ（2026年）
+// 日本の祝日データ（2026年〜2028年）
 const JAPANESE_HOLIDAYS = [
+  // 2026年
   "2026-01-01", "2026-01-12", "2026-02-11", "2026-02-23", "2026-03-20",
   "2026-04-29", "2026-05-03", "2026-05-04", "2026-05-05", "2026-05-06",
   "2026-07-20", "2026-08-11", "2026-09-21", "2026-09-22", "2026-09-23",
-  "2026-10-12", "2026-11-03", "2026-11-23"
+  "2026-10-12", "2026-11-03", "2026-11-23",
+  // 2027年
+  "2027-01-01", "2027-01-11", "2027-02-11", "2027-02-23", "2027-03-21",
+  "2027-03-22", "2027-04-29", "2027-05-03", "2027-05-04", "2027-05-05",
+  "2027-07-19", "2027-08-11", "2027-09-20", "2027-09-23", "2027-10-11",
+  "2027-11-03", "2027-11-23",
+  // 2028年
+  "2028-01-01", "2028-01-10", "2028-02-11", "2028-02-23", "2028-03-20",
+  "2028-04-29", "2028-05-03", "2028-05-04", "2028-05-05", "2028-07-17",
+  "2028-08-11", "2028-09-18", "2028-09-22", "2028-10-09", "2028-11-03",
+  "2028-11-23"
 ];
 
 // 初期サンプルデータ
@@ -72,9 +83,11 @@ function initFirebaseRealtimeDatabase() {
       const data = snapshot.val();
       if (data) {
         isRemoteUpdating = true;
-        if (data.cards) state.cards = data.cards;
+        if (data.cards) state.cards = Array.isArray(data.cards) ? data.cards : Object.values(data.cards);
         if (data.incomeSettings) state.incomeSettings = data.incomeSettings;
-        if (data.transactions) state.transactions = data.transactions;
+        if (data.transactions) state.transactions = Array.isArray(data.transactions) ? data.transactions : Object.values(data.transactions);
+
+        syncIncomeSchedule();
 
         localStorage.setItem("asset_cards", JSON.stringify(state.cards));
         localStorage.setItem("asset_income", JSON.stringify(state.incomeSettings));
@@ -178,9 +191,10 @@ function generateCreditCardWithdrawalDate(yearMonthStr, withdrawalDay) {
 function syncIncomeSchedule() {
   const { salary_amount, salary_day, weekend_adj, transport_amount, transport_months } = state.incomeSettings;
   
+  const START_YEAR = 2026;
+  const START_DATE = "2026-08-03";
   const currentYear = new Date().getFullYear();
-  const START_DATE = `${currentYear}-08-03`;
-  const START_MONTH = 8;
+  const END_YEAR = Math.max(currentYear + 1, 2027);
   
   state.transactions = state.transactions.filter(t => 
     t.type !== 'SALARY' && 
@@ -188,32 +202,35 @@ function syncIncomeSchedule() {
     !t.id.startsWith('weekly_auto_minus_')
   );
   
-  for (let m = START_MONTH; m <= 12; m++) {
-    const salaryDateStr = calculateAdjustedPaymentDate(currentYear, m, salary_day, weekend_adj);
-    const validSalaryAmount = Math.abs(parseFloat(salary_amount || 50000));
-    
-    if (salaryDateStr >= START_DATE) {
-      state.transactions.push({
-        id: `sal_${currentYear}_${m}`,
-        date: salaryDateStr,
-        type: 'SALARY',
-        amount: validSalaryAmount,
-        card_id: null,
-        description: `${m}月 給与振込`
-      });
-    }
-    
-    const validTransportAmount = Math.abs(parseFloat(transport_amount || 0));
-    if (transport_months && transport_months.includes(m) && validTransportAmount > 0) {
+  for (let y = START_YEAR; y <= END_YEAR; y++) {
+    const startMonth = (y === START_YEAR) ? 8 : 1;
+    for (let m = startMonth; m <= 12; m++) {
+      const salaryDateStr = calculateAdjustedPaymentDate(y, m, salary_day, weekend_adj);
+      const validSalaryAmount = Math.abs(parseFloat(salary_amount || 50000));
+      
       if (salaryDateStr >= START_DATE) {
         state.transactions.push({
-          id: `trans_${currentYear}_${m}`,
+          id: `sal_${y}_${m}`,
           date: salaryDateStr,
-          type: 'TRANSPORTATION',
-          amount: validTransportAmount,
+          type: 'SALARY',
+          amount: validSalaryAmount,
           card_id: null,
-          description: `${m}月 交通費支給`
+          description: `${m}月 給与振込`
         });
+      }
+      
+      const validTransportAmount = Math.abs(parseFloat(transport_amount || 0));
+      if (transport_months && transport_months.includes(m) && validTransportAmount > 0) {
+        if (salaryDateStr >= START_DATE) {
+          state.transactions.push({
+            id: `trans_${y}_${m}`,
+            date: salaryDateStr,
+            type: 'TRANSPORTATION',
+            amount: validTransportAmount,
+            card_id: null,
+            description: `${m}月 交通費支給`
+          });
+        }
       }
     }
   }
@@ -222,8 +239,8 @@ function syncIncomeSchedule() {
   const fixedAmount = Math.abs(parseFloat(state.incomeSettings.weekly_fixed_amount !== undefined ? state.incomeSettings.weekly_fixed_amount : 3000));
   
   if (fixedAmount > 0) {
-    const startDateObj = new Date("2026-08-03");
-    const endDateObj = new Date(currentYear, 11, 31);
+    const startDateObj = new Date(START_YEAR, 7, 3); // 2026-08-03 (ローカル日付)
+    const endDateObj = new Date(END_YEAR, 11, 31);   // 翌年末 12-31
     let curr = new Date(startDateObj);
     const diffToSun = (7 - curr.getDay()) % 7;
     curr.setDate(curr.getDate() + diffToSun);
